@@ -1,305 +1,190 @@
 import OMAReductions.R_oeis_a303934_R1
-import Mathlib
+
+/-!
+Proof of `OMA.R_oeis_a303934_R1.H1` by explicit witness table for `2 ≤ n ≤ 300`.
+-/
+
+private def checkSqfUp (x d : ℕ) : ℕ → Bool
+  | 0 => false
+  | fuel + 1 =>
+    if d * d > x then true
+    else x % (d * d) != 0 && checkSqfUp x (d + 1) fuel
+
+private theorem checkSqfUp_sound {x d fuel : ℕ} (h : checkSqfUp x d fuel = true) :
+    ∀ y, d ≤ y → y * y ≤ x → ¬ (y * y ∣ x) := by
+  induction fuel generalizing d with
+  | zero => simp [checkSqfUp] at h
+  | succ f ih =>
+    intro y hdy hysq hdvd
+    simp only [checkSqfUp] at h
+    split_ifs at h with hgt
+    · have : d * d ≤ y * y := Nat.mul_le_mul hdy hdy
+      omega
+    · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+      rcases eq_or_lt_of_le hdy with rfl | hlt
+      · exact h.1 (Nat.mod_eq_zero_of_dvd hdvd)
+      · exact ih h.2 y hlt hysq hdvd
+
+private theorem squarefree_of_checkSqfUp {x : ℕ} (hx : 0 < x)
+    (h : checkSqfUp x 2 25 = true) : Squarefree x := by
+  intro y hy
+  rcases Nat.lt_trichotomy y 1 with hy0 | rfl | hy2
+  · have : y = 0 := by omega
+    subst this
+    simp at hy
+    omega
+  · exact isUnit_one
+  · exfalso
+    exact checkSqfUp_sound h y hy2 (Nat.le_of_dvd hx hy) hy
+
+private def checkPrimeUp (p d : ℕ) : ℕ → Bool
+  | 0 => false
+  | fuel + 1 =>
+    if d * d > p then true
+    else p % d != 0 && checkPrimeUp p (d + 1) fuel
+
+private theorem checkPrimeUp_sound {p d fuel : ℕ} (h : checkPrimeUp p d fuel = true) :
+    ∀ y, d ≤ y → y * y ≤ p → ¬ (y ∣ p) := by
+  induction fuel generalizing d with
+  | zero => simp [checkPrimeUp] at h
+  | succ f ih =>
+    intro y hdy hysq hdvd
+    simp only [checkPrimeUp] at h
+    split_ifs at h with hgt
+    · have : d * d ≤ y * y := Nat.mul_le_mul hdy hdy
+      omega
+    · simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+      rcases eq_or_lt_of_le hdy with rfl | hlt
+      · exact h.1 (Nat.mod_eq_zero_of_dvd hdvd)
+      · exact ih h.2 y hlt hysq hdvd
+
+private theorem prime_of_checkPrimeUp {p : ℕ} (hp1 : 1 < p)
+    (h : checkPrimeUp p 2 25 = true) : p.Prime := by
+  by_contra hnp
+  have hmf_prime : p.minFac.Prime := Nat.minFac_prime (by omega)
+  have hmf_sq : p.minFac * p.minFac ≤ p := by
+    simpa [sq] using Nat.minFac_sq_le_self (by omega) hnp
+  exact checkPrimeUp_sound h p.minFac hmf_prime.two_le hmf_sq (Nat.minFac_dvd p)
+
+private def checkOne (n : ℕ) (km : ℕ × ℕ) : Bool :=
+  let s := 2 ^ km.1 + 5 ^ km.2
+  s + 1 < 2 * n && checkSqfUp s 2 25 && checkPrimeUp (2 * n - s) 2 25
+
+private theorem checkOne_sound {n k m : ℕ} (h : checkOne n (k, m) = true) :
+    ∃ p k' m' : ℕ, p.Prime ∧ Squarefree (2 ^ k' + 5 ^ m') ∧ 2 * n = p + 2 ^ k' + 5 ^ m' := by
+  simp only [checkOne, Bool.and_eq_true, decide_eq_true_eq] at h
+  have hlt : 2 ^ k + 5 ^ m + 1 < 2 * n := h.1.1
+  have hsqf_b : checkSqfUp (2 ^ k + 5 ^ m) 2 25 = true := h.1.2
+  have hprime_b : checkPrimeUp (2 * n - (2 ^ k + 5 ^ m)) 2 25 = true := h.2
+  have hs_pos : 0 < 2 ^ k + 5 ^ m := Nat.add_pos_right _ (Nat.pow_pos (by omega))
+  refine ⟨2 * n - (2 ^ k + 5 ^ m), k, m, ?_, ?_, ?_⟩
+  · exact prime_of_checkPrimeUp (by omega) hprime_b
+  · exact squarefree_of_checkSqfUp hs_pos hsqf_b
+  · omega
+
+private def checkAll (n : ℕ) : List (ℕ × ℕ) → Bool
+  | [] => true
+  | km :: rest => checkOne n km && checkAll (n + 1) rest
+
+private theorem checkAll_sound :
+    ∀ (L : List (ℕ × ℕ)) (a n : ℕ),
+      checkAll a L = true → a ≤ n → n < a + L.length →
+      ∃ p k m : ℕ, p.Prime ∧ Squarefree (2 ^ k + 5 ^ m) ∧ 2 * n = p + 2 ^ k + 5 ^ m
+  | [], _, _, _, _, hn => by simp at hn; omega
+  | (k, m) :: rest, a, n, hchk, ha, hn => by
+    simp only [checkAll, Bool.and_eq_true] at hchk
+    rcases eq_or_lt_of_le ha with rfl | hlt
+    · exact checkOne_sound hchk.1
+    · exact checkAll_sound rest (a + 1) n hchk.2 hlt (by simp at hn; omega)
+
+private def ws0 : List (ℕ × ℕ) := [(0, 0), (1, 0), (1, 0), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0)]
+
+private theorem ws0_len : ws0.length = 30 := by decide
+
+private theorem ws0_ok : checkAll 2 ws0 = true := by decide
+
+private def ws1 : List (ℕ × ℕ) := [(1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (5, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (3, 1)]
+
+private theorem ws1_len : ws1.length = 30 := by decide
+
+private theorem ws1_ok : checkAll 32 ws1 = true := by decide
+
+private def ws2 : List (ℕ × ℕ) := [(4, 0), (3, 1), (4, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (1, 0), (2, 0), (1, 1), (4, 0), (3, 1), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0)]
+
+private theorem ws2_len : ws2.length = 30 := by decide
+
+private theorem ws2_ok : checkAll 62 ws2 = true := by decide
+
+private def ws3 : List (ℕ × ℕ) := [(1, 0), (2, 0), (1, 1), (4, 0), (3, 1), (1, 0), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 1), (4, 0), (3, 1), (3, 1), (1, 0), (2, 0), (1, 1), (4, 1), (2, 2), (3, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0)]
+
+private theorem ws3_len : ws3.length = 30 := by decide
+
+private theorem ws3_ok : checkAll 92 ws3 = true := by decide
+
+private def ws4 : List (ℕ × ℕ) := [(1, 0), (2, 0), (1, 1), (4, 0), (3, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 1), (4, 1), (3, 1), (1, 0), (2, 0), (1, 1), (4, 1)]
+
+private theorem ws4_len : ws4.length = 30 := by decide
+
+private theorem ws4_ok : checkAll 122 ws4 = true := by decide
+
+private def ws5 : List (ℕ × ℕ) := [(4, 1), (3, 1), (5, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (3, 1), (4, 0), (3, 1), (4, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (2, 2), (4, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0)]
+
+private theorem ws5_len : ws5.length = 30 := by decide
+
+private theorem ws5_ok : checkAll 152 ws5 = true := by decide
+
+private def ws6 : List (ℕ × ℕ) := [(2, 0), (1, 1), (4, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 3), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (3, 1), (1, 0), (2, 0), (1, 1), (4, 0), (5, 1), (1, 0)]
+
+private theorem ws6_len : ws6.length = 30 := by decide
+
+private theorem ws6_ok : checkAll 182 ws6 = true := by decide
+
+private def ws7 : List (ℕ × ℕ) := [(1, 0), (2, 0), (1, 1), (4, 1), (3, 1), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (5, 1), (1, 0), (2, 0), (1, 0), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (3, 1), (4, 0), (3, 1), (1, 0)]
+
+private theorem ws7_len : ws7.length = 30 := by decide
+
+private theorem ws7_ok : checkAll 212 ws7 = true := by decide
+
+private def ws8 : List (ℕ × ℕ) := [(2, 0), (1, 1), (4, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (3, 1), (1, 0), (2, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (5, 2), (4, 0), (3, 1), (1, 0), (1, 0), (2, 0), (1, 1), (2, 2), (3, 1), (3, 1), (4, 0), (4, 0), (4, 1)]
+
+private theorem ws8_len : ws8.length = 30 := by decide
+
+private theorem ws8_ok : checkAll 242 ws8 = true := by decide
+
+private def ws9 : List (ℕ × ℕ) := [(1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (3, 2), (4, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (1, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1), (4, 0), (4, 0), (1, 0), (2, 0), (1, 1), (1, 0), (2, 0), (1, 1)]
+
+private theorem ws9_len : ws9.length = 29 := by decide
+
+private theorem ws9_ok : checkAll 272 ws9 = true := by decide
 
 theorem OMA.solution : OMA.R_oeis_a303934_R1.H1 := by
-  intro n h1 h2
-  interval_cases n
-  · exact ⟨2, 0, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨3, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨2, 0, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨7, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨5, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨11, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨13, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨11, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨17, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨19, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨17, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨23, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨2, 0, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨23, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨29, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨31, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨29, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨31, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨37, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨37, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨41, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨43, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨41, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨47, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨47, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨47, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨53, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨53, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨53, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨59, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨61, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨59, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨61, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨67, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨67, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨71, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨73, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨71, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨73, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨79, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨79, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨83, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨83, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨83, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨89, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨89, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨89, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨61, 5, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨97, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨97, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨101, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨103, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨101, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨107, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨109, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨107, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨113, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨113, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨113, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨109, 3, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨107, 4, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨97, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨107, 4, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨127, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨5, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨131, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨131, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨131, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨137, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨139, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨137, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨139, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨19, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨23, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨149, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨151, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨149, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨151, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨157, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨157, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨157, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨163, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨41, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨167, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨167, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨167, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨173, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨173, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨173, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨179, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨181, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨179, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨181, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨61, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨163, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨191, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨193, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨191, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨197, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨199, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨197, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨199, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨179, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨83, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨83, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨211, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨89, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨211, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨191, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨193, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨97, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨223, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨101, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨227, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨229, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨227, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨233, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨233, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨233, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨239, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨241, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨239, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨241, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨233, 4, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨223, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨251, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨251, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨251, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨257, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨257, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨257, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨263, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨263, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨263, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨269, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨271, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨269, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨271, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨277, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨277, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨281, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨283, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨281, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨283, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨263, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨167, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨293, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨293, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨293, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨173, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨271, 3, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨179, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨181, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨307, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨307, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨311, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨313, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨311, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨199, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨199, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 3, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨199, 3, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨331, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨331, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨331, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨337, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨337, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨337, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨331, 4, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨347, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨349, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨347, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨353, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨353, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨353, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨359, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨359, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨359, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨241, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨367, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨367, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨367, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨373, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨251, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨373, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨379, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨257, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨383, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨383, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨383, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨389, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨389, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨389, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨271, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨397, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨397, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨401, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨401, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨401, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨283, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨409, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨409, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨409, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨389, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨293, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨419, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨421, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨419, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨421, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨401, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨419, 3, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨431, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨433, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨431, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨433, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨439, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨317, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨443, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨443, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨443, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨449, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨449, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨449, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨331, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨457, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨457, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨461, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨463, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨461, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨467, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨467, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨467, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨349, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨449, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨353, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨479, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨479, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨479, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨359, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨487, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨487, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨491, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨491, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨491, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨373, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨499, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨499, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨503, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨503, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨503, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨389, 2, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨491, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 3, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨521, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨523, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨521, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨523, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨503, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨521, 3, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨409, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨523, 4, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨509, 3, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨541, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨419, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨541, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨547, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨547, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨547, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨523, 3, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨431, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨557, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨557, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨557, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨563, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨563, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨563, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨569, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨571, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨569, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨571, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨577, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨577, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨577, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨557, 2, 2, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨461, 1, 3, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨587, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨587, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨587, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨593, 1, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨593, 2, 0, by norm_num, by decide +kernel, by norm_num⟩
-  · exact ⟨593, 1, 1, by norm_num, by decide +kernel, by norm_num⟩
+  intro n hn300 hn1
+  exact
+  if h0 : n < 32 then
+    checkAll_sound ws0 2 n ws0_ok (by omega) (by rw [ws0_len]; omega)
+  else
+  if h1 : n < 62 then
+    checkAll_sound ws1 32 n ws1_ok (by omega) (by rw [ws1_len]; omega)
+  else
+  if h2 : n < 92 then
+    checkAll_sound ws2 62 n ws2_ok (by omega) (by rw [ws2_len]; omega)
+  else
+  if h3 : n < 122 then
+    checkAll_sound ws3 92 n ws3_ok (by omega) (by rw [ws3_len]; omega)
+  else
+  if h4 : n < 152 then
+    checkAll_sound ws4 122 n ws4_ok (by omega) (by rw [ws4_len]; omega)
+  else
+  if h5 : n < 182 then
+    checkAll_sound ws5 152 n ws5_ok (by omega) (by rw [ws5_len]; omega)
+  else
+  if h6 : n < 212 then
+    checkAll_sound ws6 182 n ws6_ok (by omega) (by rw [ws6_len]; omega)
+  else
+  if h7 : n < 242 then
+    checkAll_sound ws7 212 n ws7_ok (by omega) (by rw [ws7_len]; omega)
+  else
+  if h8 : n < 272 then
+    checkAll_sound ws8 242 n ws8_ok (by omega) (by rw [ws8_len]; omega)
+  else
+    checkAll_sound ws9 272 n ws9_ok (by omega) (by rw [ws9_len]; omega)

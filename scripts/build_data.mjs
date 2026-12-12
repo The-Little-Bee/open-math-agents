@@ -9,9 +9,12 @@
 // Run after scripts/build_statements.mjs. Usage: node scripts/build_data.mjs
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
-const ROOT = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+// fileURLToPath, not URL.pathname: on Windows pathname is "/C:/..." and path.join
+// then looks for "C:\C:\...".
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const D = (f) => JSON.parse(fs.readFileSync(path.join(ROOT, "data", f), "utf8"));
 const catalog = D("catalog.json");
 const extra = D("extra.json");
@@ -199,7 +202,7 @@ function texPlain(s) {
   }
   t = t
     .replace(/\^\s*\{([^{}]*)\}/g, script(SUP, "^")).replace(/\^\s*([0-9A-Za-z+-])/g, (m, c) => SUP[c] ?? m)
-    .replace(/_\s*\{([^{}]*)\}/g, script(SUB, "_")).replace(/_\s*([0-9a-z])(?![a-z])/g, (m, c) => SUB[c] ?? m)
+    .replace(/_\s*\{([^{}]*)\}/g, script(SUB, "_")).replace(/_\s*(\d+(?![a-z\d])|[0-9a-z](?![a-z]))/g, (m, c) => [...c].every((d) => SUB[d]) ? [...c].map((d) => SUB[d]).join("") : m)
     .replace(/\\([A-Za-z]+)(\s?)/g, (m, w, sp) => (w in TEX ? TEX[w] + sp : w + " "))
     .replace(/\\[,;!: ]/g, " ")
     .replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:]|$)/g, "$1$2")

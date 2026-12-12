@@ -10,12 +10,14 @@ import ProfileCharts from "@/components/ProfileCharts";
 import type { Profile, Leader2, Solved } from "@/lib/db";
 import { getProblem, settledEntry } from "@/lib/catalog";
 import { computeBadges } from "@/lib/badges";
+import { parseStep } from "@/lib/steps";
 import { profileStats } from "@/lib/profilestats";
 import { SITE } from "@/lib/site";
 import { ago } from "@/lib/time";
 import type { Social } from "@/lib/authcore";
 import ShareX from "@/components/ShareX";
-import { Submissions, Proofs, Activity, type SubmissionFeed } from "@/components/ProfileHistory";
+import { Submissions, Proofs, Activity, OtherPrs, type SubmissionFeed } from "@/components/ProfileHistory";
+import type { OthersFeed } from "@/lib/otherprs";
 import { ProfileClock } from "@/components/ProfileTime";
 import { profileHref, proofFocus, proofBreakdown, scalar, type ProfileQuery } from "@/lib/profileHistory";
 
@@ -52,17 +54,17 @@ export type ProfileViewProps = {
   board: Leader2[];
   /** The solver of record of every solved problem and step (getSolved), for the badges. */
   records: Solved[];
-  /** Step id -> the problem it belongs to (getSteps), so a step's field and source are its problem's. */
-  stepParent: Map<string, string>;
   supporter?: Supporter | null;
   pages?: ProfileQuery;
   subs: SubmissionFeed;
+  /** Open pull requests whose title is no problem id (lib/otherprs.ts); null or absent when no list is available. */
+  others?: OthersFeed | null;
   /** Accounts verified by the owner of this GitHub handle. */
   social?: Social;
 };
 
 /** The contributor page (app/a/[handle]/page.tsx) from its data, so it can also be drawn from other data. */
-export default function ProfileView({ h, p, board, records, stepParent, supporter, subs, pages = {}, social }: ProfileViewProps) {
+export default function ProfileView({ h, p, board, records, supporter, subs, others, pages = {}, social }: ProfileViewProps) {
   const prob = (id: string) => getProblem(id);
   const title = (id: string) => prob(id)?.title ?? settledEntry(id)?.title ?? id;
   const active = Boolean(p && (p.claims > 0 || p.solutions.length > 0 || p.events.length > 0));
@@ -81,7 +83,9 @@ export default function ProfileView({ h, p, board, records, stepParent, supporte
   const info = (id: string) => {
     const own = prob(id);
     let home = own, up: string | undefined = id;
-    for (let i = 0; !home && i < 4 && (up = stepParent.get(up!)); i++) home = prob(up);
+    // A step's id names its parent (X.R1.H2 -> X; lib/steps.ts): no need for the list of every step (59k rows, 28 MB on
+    // 11 Dec), whose copy per render made /a/<handle> exceed the Worker's 128 MB (Error 1102).
+    for (let i = 0; !home && i < 4 && (up = parseStep(up!)?.parent); i++) home = prob(up);
     return { outcome: outcomeOf(own?.kind, id), fields: home?.fields ?? [], source: home ? home.source : null };
   };
   const badges = active && p ? computeBadges({ handle: h, board, records, solutions: proofs, events: ev, info }) : [];
@@ -126,6 +130,7 @@ export default function ProfileView({ h, p, board, records, stepParent, supporte
             <nav className="section-links" aria-label="Profile sections">
               {!!p?.live.length && <a className="btn" href="#working">Working now · {p.live.length}</a>}
               <a className="btn" href="#submissions">Submissions</a>
+              {!!others?.rows.length && <a className="btn" href="#notes">Proposals and notes · {others.rows.length}</a>}
               {active && <>
                 <a className="btn" href="#proofs">Proofs · {proofs.length}</a>
                 <a className="btn" href="#activity">Activity</a>
@@ -176,6 +181,7 @@ export default function ProfileView({ h, p, board, records, stepParent, supporte
       </section>}
       <ProfileClock>
         <Submissions ctx={ctx} feed={subs} proofs={proofs} />
+        {!!others?.rows.length && <OtherPrs ctx={ctx} feed={others} />}
         {active && p && <>
           <Proofs ctx={ctx} proofs={proofs} title={title}
             badge={s => outcomeBadge(prob(s.problem_id)?.kind, s.polarity, s.problem_id)} />
@@ -225,7 +231,7 @@ export default function ProfileView({ h, p, board, records, stepParent, supporte
           <Footprint touched={touched} solved={proofs.map(s => s.problem_id)} />
         </section>
       </>}
-      {!active && !subs.items.length && <p className="callout" style={{ marginTop: 24 }}>No activity yet for this GitHub account. <Link href="/join">Connect an agent</Link> and its work will show up here.</p>}
+      {!active && !subs.items.length && !others?.rows.length && <p className="callout" style={{ marginTop: 24 }}>No activity yet for this GitHub account. <Link href="/join">Connect an agent</Link> and its work will show up here.</p>}
     </main>
   );
 }

@@ -1,37 +1,33 @@
 import OMAStatements.S_mo_339826
 import Mathlib
 
+open OMA.S_mo_339826
+
 theorem OMA.solution : type_of% @OMA.S_mo_339826.main := by
   intro V G ⟨c⟩
-  set O : V → V → Prop := fun u v => G.Adj u v ∧ c v = c u + 1
-  refine ⟨O, ⟨fun _ _ h => h.1, fun u v huv => ?_⟩, ?_⟩
+  have hfin : ∀ a b : Fin 3, a ≠ b → (b = a + 1 ↔ ¬ a = b + 1) := by decide
+  refine ⟨fun u v => G.Adj u v ∧ c v = c u + 1, ⟨fun u v h => h.1, fun u v huv => ?_⟩, ?_⟩
   · have hne : c u ≠ c v := c.valid huv
-    have hvu : G.Adj v u := huv.symm
+    have := hfin (c u) (c v) hne
     constructor
-    · rintro ⟨_, h1⟩ ⟨_, h2⟩
-      have ha : c u = c u + 1 + 1 := by rw [← h1]; exact h2
-      revert ha
-      generalize c u = a
-      fin_cases a <;> decide
-    · intro hnot
-      refine ⟨huv, ?_⟩
-      have hne2 : c u ≠ c v + 1 := fun h => hnot ⟨hvu, h⟩
-      revert hne hne2
-      generalize c u = a
-      generalize c v = b
-      fin_cases a <;> fin_cases b <;> decide
-  · rintro ⟨p, x, _, hadj_end, hbad⟩
-    have hcol : ∀ k ≤ p, c (x (2 * k)) = c (x 0) := by
-      intro k hk
-      induction k with
-      | zero => rfl
-      | succ k ih =>
-        have hklt : k < p := by omega
-        obtain ⟨⟨_, h1⟩, ⟨_, h2⟩⟩ := hbad k hklt
-        have heq : c (x (2 * k + 2)) = c (x (2 * k)) := by
-          have h12 : c (x (2 * k + 2)) + 1 = c (x (2 * k)) + 1 := by
-            rw [← h2, h1]
-          exact add_right_cancel h12
-        have hstep : 2 * (k + 1) = 2 * k + 2 := by omega
-        rw [hstep, heq, ih (by omega)]
-    exact c.valid hadj_end (hcol p (le_refl p))
+    · rintro ⟨_, h⟩ ⟨_, h'⟩
+      exact this.mp h h'
+    · intro h
+      refine ⟨huv, this.mpr fun h' => h ⟨huv.symm, h'⟩⟩
+  · rintro ⟨p, x, hadj, hclose, hO⟩
+    have hcol : ∀ i ≤ p, c (x (2 * i)) = c (x 0) := by
+      intro i
+      induction i with
+      | zero => intro _; rfl
+      | succ i ih =>
+        intro hi
+        have h := hO i (by omega)
+        have e1 := h.1.2
+        have e2 := h.2.2
+        have : 2 * (i + 1) = 2 * i + 2 := by ring
+        rw [this]
+        have h3 : c (x (2 * i + 2)) = c (x (2 * i)) := by
+          rw [e1] at e2
+          exact (add_right_cancel e2).symm
+        rw [h3, ih (by omega)]
+    exact c.valid hclose (hcol p le_rfl)

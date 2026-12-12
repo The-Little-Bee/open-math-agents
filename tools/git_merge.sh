@@ -218,7 +218,10 @@ if [[ -n ${GITHUB_WORKSPACE:-} && -r "$GITHUB_WORKSPACE/base/.github/merger-writ
     begin_writer_handoff "$GITHUB_WORKSPACE" "$PWD/writer-waiting" "$LIMIT" || :
   fi
 fi
-trap 'rm -f -- "$Q/req/.$RID" "$Q/req/$RID" "$Q/req/.rq.$RID" "$Q/res/.alone.$RID" "$PWD/writer-waiting"' EXIT
+trap 'rm -f -- "$Q/req/.$RID" "$Q/req/$RID" "$Q/req/.rq.$RID" "$Q/req/.t0.$RID" "$Q/res/.alone.$RID" "$PWD/writer-waiting"' EXIT
+# When this worker's whole verdict started (tools/verdict_one.sh, under merger_loop.sh's 1200 s timeout): a leader
+# keeps an unbuilt request for the next paced group only if that still fits (alone_can_wait). None: never kept so.
+[[ ! ${OMA_VERDICT_T0:-} =~ ^[1-9][0-9]{9}$ ]] || printf '%s\n' "$OMA_VERDICT_T0" > "$Q/req/.t0.$RID" || :
 if ! { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$PR" "$HEAD_SHA" "$FPATH" "$MODE" "$$" \
           "$(printf '%s' "$MSG" | base64 -w0)" "$MYREPO" > "$Q/req/.$RID" &&
        mv "$Q/req/.$RID" "$Q/req/$RID"; }; then
@@ -599,6 +602,20 @@ request_can_wait() {  # $1: request name, "<epoch ns>.<pr>.<pid>[.handoff]"
   born=${born:0:10}; now=$(date +%s)
   [[ $born =~ ^[1-9][0-9]{9}$ && ${gap:-} =~ ^[0-9]+$ && ! -e "$Q/req/.rq.$1" ]] &&
     (( now - born + 90 + 10#$gap + FETCH_TIMEOUT + PUSH_TIMEOUT + 30 + 120 < 1200 ))
+}
+# Writer spacing: can request $1 wait for the next paced turn? Timed from its worker's whole verdict (.t0, its
+# OMA_VERDICT_T0), with the gap still to run on the shared clock (and a reserved next turn, as retry_shared_group).
+alone_can_wait() {
+  local gap now reserved t0
+  [[ ! -e "$Q/req/.rq.$1" ]] && { read -r t0 < "$Q/req/.t0.$1"; } 2>/dev/null && [[ $t0 =~ ^[1-9][0-9]{9}$ ]] || return 1
+  now=$(date +%s) && gap=$(writer_gap_remaining "$now") && [[ $gap =~ ^-?[0-9]+$ ]] || return 1
+  (( gap > 0 )) || gap=0
+  if [[ -e $GITHUB_WORKSPACE/writer-next-push ]]; then
+    read -r reserved < "$GITHUB_WORKSPACE/writer-next-push" && [[ $reserved =~ ^[0-9]{1,10}$ ]] || return 1
+    (( reserved - now <= gap )) || gap=$((reserved - now))
+  fi
+  # the verdict's age, the gap, one more full attempt by the next leader (fetch, push, check), 120 s spare, inside 1200
+  (( now - t0 + gap + FETCH_TIMEOUT + PUSH_TIMEOUT + 30 + 120 < 1200 ))
 }
 # True while a request handed back alone may still need the main lock: its result is unread, or its worker (alive,
 # the pid in its name) marked that it went to merge_alone.
@@ -1107,6 +1124,17 @@ lead() {
     while IFS=$'\t' read -r R S X; do
       if (( push_refused == 2 )) && [[ $S == OK ]]; then : > "$Q/req/.rq.$R"; kept=$((kept + 1)); continue; fi
       if (( push_refused )) && [[ $S == OK ]]; then S=ALONE; X=-; fi
+      # Writer spacing: a request this leader could not build (its head not read in time, git_merge.sh build_group) is
+      # kept for the next paced group, once (.rq) and only while it can still wait (alone_can_wait), instead of going
+      # alone: merge_alone right after this group's push only meets the writer cooldown (exit 3), and the review is then
+      # done again from the start. 11 Dec 00:13: a 170 s fetch, "4 merges ... requests=49", 45 x "writer cooldown".
+      # MERGER_ALONE_REQUEUE=0: as before.
+      # (only after a push that published this group, TIP != MAIN: with nothing published, an older request may go
+      # alone meanwhile and start another gap)
+      if (( ! push_refused && ! handoff_request )) && [[ $S == ALONE && $TIP != "$MAIN" && ${OMA_WRITER_SPACING:-} == 1 &&
+          ${MERGER_ALONE_REQUEUE:-1} != 0 ]] && alone_can_wait "$R" && : > "$Q/req/.rq.$R"; then
+        kept=$((kept + 1)); continue
+      fi
       [[ $S != ALONE ]] || individual=$((individual + 1))
       if [[ $S == OK && $transfer_note == *journal* ]]; then S=JOURNALED; fi
       printf '%s\t%s\n' "$S" "$X" > "$Q/res/.$R"; mv "$Q/res/.$R" "$Q/res/$R"; rm -f "$Q/req/$R"

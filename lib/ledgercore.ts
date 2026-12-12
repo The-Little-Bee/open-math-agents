@@ -114,7 +114,11 @@ export type World = {
   entries: number;
   /** Whether a solution's points are held in escrow (see ESCROW_FROM): a proof of a step of an unreleased tree. */
   held: (s: Payable) => boolean;
+  /** What `held` looks at, one row per registered reduction: [id, number of steps, 1 if its tree is released else 0,
+   * its author in lower case]. heldFromTable answers as `held` from these rows alone (lib/profileslice.ts). */
+  escrowTable: () => EscrowRow[];
 };
+export type EscrowRow = [string, number, 0 | 1, string];
 
 export type Lookup = (id: string) => { difficulty: number; kind: Kind; fame?: number; prize?: string | null; forumPosts?: number } | undefined;
 
@@ -271,9 +275,28 @@ export function computeWorld(
       c.points = 0;
     }
   }
+  const escrowTable = (): EscrowRow[] =>
+    [...reductions.values()].map((r) => [r.id, r.steps.length, isReleased(r.id) ? 1 : 0, r.handle.toLowerCase()]);
   const people = new Set<string>();
   for (const e of entries) people.add(e.handle.toLowerCase());
-  return { credits, firsts, byHandle, events, ids, handles: people.size, entries: entries.length, held };
+  return { credits, firsts, byHandle, events, ids, handles: people.size, entries: entries.length, held, escrowTable };
+}
+
+/** `held` of a world from its escrowTable alone: the same answer for any solution (the escrow looks only at the step's
+ * reduction: its number of steps, whether its tree is released, its author). */
+export function heldFromTable(rows: EscrowRow[], escrowFrom = ESCROW_FROM): (s: Payable) => boolean {
+  const byId = new Map<string, EscrowRow>();
+  for (const r of rows) byId.set(r[0], r);
+  return (s) => {
+    const m = /^(.+)\.H(\d+)$/.exec(s.problem_id);
+    const r = m ? byId.get(m[1]) : undefined;
+    const k = m ? Number(m[2]) : 0;
+    // a step id is exactly <reduction>.H<k>, 1 <= k <= its number of steps (computeWorld)
+    if (!r || !m || String(k) !== m[2] || k < 1 || k > r[1]) return false;
+    if (!(Date.parse(s.created_at) >= escrowFrom)) return false;
+    if (s.polarity === "disproof") return r[3] === s.handle.toLowerCase();
+    return r[2] === 0;
+  };
 }
 
 /** A pull request by its number ("#closed" kept for a closure by reduction), whatever owner its link names: the
@@ -299,11 +322,16 @@ export function extraCredits(world: World, dbSolved: Solved[]): Credit[] {
 export function escrowSolved<T extends { problem_id: string; polarity: string; created_at: string; points: number; handle?: string }>(
   world: World | undefined, rows: T[], handle?: string,
 ): T[] {
-  if (!world) return rows;
+  return world ? escrowWith(world.held, rows, handle) : rows;
+}
+/** escrowSolved with the world's `held` alone. */
+function escrowWith<T extends { problem_id: string; polarity: string; created_at: string; points: number; handle?: string }>(
+  held: World["held"], rows: T[], handle?: string,
+): T[] {
   let out: T[] | null = null;
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    if (r.points > 0 && world.held({ ...r, handle: r.handle ?? handle ?? "" })) {
+    if (r.points > 0 && held({ ...r, handle: r.handle ?? handle ?? "" })) {
       out ??= [...rows];
       out[i] = { ...r, points: 0 };
     }
@@ -395,52 +423,111 @@ export function mergeBoard(
 
 const asEvent = (e: LEvent) => ({ id: e.id, kind: e.kind, problem_id: e.problem_id, detail: e.detail, created_at: e.created_at });
 
+type ProfileRow = Profile["solutions"][number];
+/**
+ * What one person's profile takes from the ledger (and from the database's solved list the ledger was merged with),
+ * apart from the database's profile itself: mergeProfile is applyProfileSlice(profile, profileSliceOf(...)). Computed
+ * for everyone at once when a Worker builds the ledger, and kept in KV per handle (lib/profileslice.ts), so a profile
+ * page reads its person's slice instead of building the whole ledger (11 Dec 2026: crawled profiles of uncached handles
+ * each built it, 147k entries, and exceeded the Worker's 128 MB, Error 1102).
+ */
+export type ProfileSlice = {
+  /** The handle as spelled in the person's first credit, else first event; null with neither. */
+  name: string | null;
+  /** The person's credits as profile rows (merge order), each with its pull request key (prKey). */
+  rows: { pk: string; row: ProfileRow }[];
+  /** The ledger's events of the person (an "accepted" one only for a credit in rows), merge order. */
+  events: LEvent[];
+  /** Solutions of record closed by someone else's reduction whose steps this person proved. */
+  closures: { problem_id: string; lead: string; created_at: string }[];
+};
+/** The parts of a ledger base every person's slice is made from (made once for all of them). */
+export type SliceContext = { world: World; dbSolved0: Solved[]; dbSolved: Solved[]; dbRow: Map<string, number>; extraPr: Set<string> };
+export function sliceContext(world: World, dbSolved0: Solved[], extra: Credit[]): SliceContext {
+  const dbSolved = escrowSolved(world, dbSolved0);
+  return { world, dbSolved0, dbSolved, dbRow: new Map(dbSolved.map((s, i) => [prKey(s.pr_url), i])), extraPr: new Set(extra.map((c) => prKey(c.pr_url))) };
+}
+const isRecordIn = (ctx: SliceContext, c: Credit) => ctx.dbRow.has(prKey(c.pr_url)) || ctx.extraPr.has(prKey(c.pr_url));
+/** The closures (credits of reductions closed by their steps) that name `k` (lower case) as a contributor, not as lead. */
+export function closuresFor(ctx: SliceContext, k: string): Credit[] {
+  return [...ctx.world.firsts.values()].filter((c) =>
+    c.agent === "reduction" && isRecordIn(ctx, c) && c.handle.toLowerCase() !== k && !!c.contributors?.some((h) => h.toLowerCase() === k));
+}
+/** closuresFor of every contributor at once (lower-cased handle -> closures, in the same order). */
+export function closuresByContributor(ctx: SliceContext): Map<string, Credit[]> {
+  const by = new Map<string, Credit[]>();
+  for (const c of ctx.world.firsts.values()) {
+    if (c.agent !== "reduction" || !c.contributors || !isRecordIn(ctx, c)) continue;
+    const lead = c.handle.toLowerCase();
+    for (const k of new Set(c.contributors.map((h) => h.toLowerCase()))) {
+      if (k === lead) continue;
+      const list = by.get(k) ?? [];
+      list.push(c);
+      by.set(k, list);
+    }
+  }
+  return by;
+}
+
+/** The slice of `k` (a lower-cased handle); closures: closuresFor(ctx, k). */
+export function profileSliceOf(ctx: SliceContext, k: string, closures: Credit[]): ProfileSlice {
+  const { world, dbSolved0, dbSolved, dbRow, extraPr } = ctx;
+  const mine = (world.byHandle.get(k) ?? []).filter((c) => c.agent !== "reduction" || isRecordIn(ctx, c));
+  const minePr = new Set(mine.map((c) => c.pr_url));
+  const evs = (world.events.get(k) ?? []).filter((e) => e.kind !== "accepted" || minePr.has(e.pr));
+  const rows = mine.map((c) => {
+    const index = dbRow.get(prKey(c.pr_url));
+    const d = index === undefined ? undefined : dbSolved[index];
+    const held = index !== undefined ? dbSolved0[index].points - dbSolved[index].points
+      : extraPr.has(prKey(c.pr_url)) ? c.held : undefined;
+    const row: ProfileRow = {
+      ...(held ? { held } : {}),
+      problem_id: d?.problem_id ?? c.problem_id, polarity: d?.polarity ?? c.polarity, pr_url: c.pr_url, agent: d?.agent ?? c.agent,
+      model: d?.model ?? c.model, points: d ? d.points : extraPr.has(prKey(c.pr_url)) ? c.points : 0, created_at: d?.created_at ?? c.created_at,
+    };
+    return { pk: prKey(c.pr_url), row };
+  });
+  return {
+    name: mine[0]?.handle ?? evs[0]?.handle ?? null, rows, events: evs,
+    closures: closures.map((c) => ({ problem_id: c.problem_id, lead: c.handle, created_at: c.created_at })),
+  };
+}
+
 /** One person's profile: the database's, with the ledger's solutions it lacks (union by pull request); built from the
  * ledger alone when the database has none to give. A proof the ledger has but that is not the first solve of its
  * problem shows with no points; a closure by reduction shows only where it is the solution of record. */
 export function mergeProfile(p0: Profile | null, handle: string, world: World, dbSolved0: Solved[], extra: Credit[]): Profile | null {
+  const ctx = sliceContext(world, dbSolved0, extra);
   const k = handle.toLowerCase();
-  const dbSolved = escrowSolved(world, dbSolved0);
+  return applyProfileSlice(p0, handle, profileSliceOf(ctx, k, closuresFor(ctx, k)), world.held);
+}
+
+/** mergeProfile from the person's slice; held: the world's (or heldFromTable of its escrowTable). */
+export function applyProfileSlice(p0: Profile | null, handle: string, slice: ProfileSlice, held: World["held"]): Profile | null {
   let p = p0;
   if (p) {
     // The database's own points, less what is held in escrow.
     const original = p.solutions;
-    const solutions = escrowSolved(world, original, p.handle);
+    const solutions = escrowWith(held, original, p.handle);
     const heldPts = p.solutions.reduce((a, s, i) => a + s.points - solutions[i].points, 0);
     // Only a positive amount actually removed by escrow supports a per-proof explanation.
     if (heldPts) p = { ...p, solutions: solutions.map((row, i) =>
       row.points < original[i].points ? { ...row, held: original[i].points - row.points } : row),
       points: Math.max(0, (p.points ?? p.solutions.reduce((a, s) => a + s.points, 0)) - heldPts) };
   }
-  const dbRow = new Map(dbSolved.map((s, i) => [prKey(s.pr_url), i]));
-  const extraPr = new Set(extra.map((c) => prKey(c.pr_url)));
-  const isRecord = (c: Credit) => dbRow.has(prKey(c.pr_url)) || extraPr.has(prKey(c.pr_url));
-  const mine = (world.byHandle.get(k) ?? []).filter((c) => c.agent !== "reduction" || isRecord(c));
-  const minePr = new Set(mine.map((c) => c.pr_url));
-  const evs = (world.events.get(k) ?? []).filter((e) => e.kind !== "accepted" || minePr.has(e.pr));
+  const evs = slice.events;
+  const closures = slice.closures;
   const known = new Set((p?.solutions ?? []).map((s) => prKey(s.pr_url)));
-  const added = mine.filter((c) => !known.has(prKey(c.pr_url))).map((c) => {
-    const index = dbRow.get(prKey(c.pr_url));
-    const d = index === undefined ? undefined : dbSolved[index];
-    const held = index !== undefined ? dbSolved0[index].points - dbSolved[index].points
-      : extraPr.has(prKey(c.pr_url)) ? c.held : undefined;
-    return {
-      ...(held ? { held } : {}),
-      problem_id: d?.problem_id ?? c.problem_id, polarity: d?.polarity ?? c.polarity, pr_url: c.pr_url, agent: d?.agent ?? c.agent,
-      model: d?.model ?? c.model, points: d ? d.points : extraPr.has(prKey(c.pr_url)) ? c.points : 0, created_at: d?.created_at ?? c.created_at,
-    };
-  });
+  const added = slice.rows.filter((r) => !known.has(r.pk)).map((r) => ({ ...r.row }));
   const gained = added.reduce((a, s) => a + s.points, 0);
-  const closures = [...world.firsts.values()].filter((c) =>
-    c.agent === "reduction" && isRecord(c) && c.handle.toLowerCase() !== k && !!c.contributors?.some((h) => h.toLowerCase() === k));
   const byDate = <T extends { created_at: string }>(a: T, b: T) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0);
   if (!p) {
-    if (!mine.length && !evs.length && !closures.length) return null;
+    if (!slice.rows.length && !evs.length && !closures.length) return null;
     const events = [...evs].sort(byDate).map(asEvent);
     return {
-      handle: mine[0]?.handle ?? evs[0]?.handle ?? handle,
+      handle: slice.name ?? handle,
       solutions: added.sort(byDate),
-      contributed: closures.map((c) => ({ problem_id: c.problem_id, lead: c.handle, created_at: c.created_at })),
+      contributed: closures.map((c) => ({ problem_id: c.problem_id, lead: c.lead, created_at: c.created_at })),
       points: gained, live: [], events, claims: 0,
       firstSeen: events.length ? events[events.length - 1].created_at : null,
     };
@@ -455,7 +542,7 @@ export function mergeProfile(p0: Profile | null, handle: string, world: World, d
     .map(asEvent);
   const contributed = [...(p.contributed ?? [])];
   const haveContrib = new Set(contributed.map((c) => c.problem_id));
-  for (const c of closures) if (!haveContrib.has(c.problem_id)) contributed.push({ problem_id: c.problem_id, lead: c.handle, created_at: c.created_at });
+  for (const c of closures) if (!haveContrib.has(c.problem_id)) contributed.push({ problem_id: c.problem_id, lead: c.lead, created_at: c.created_at });
   if (!added.length && !extraEvents.length && contributed.length === (p.contributed?.length ?? 0)) return p;
   return {
     ...p,

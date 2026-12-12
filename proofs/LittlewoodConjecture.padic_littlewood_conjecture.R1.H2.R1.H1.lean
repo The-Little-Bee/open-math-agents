@@ -1,86 +1,69 @@
 import OMAReductions.R_LittlewoodConjecture_padic_littlewood_conjecture_R1_H2_R1
 import Mathlib
 
-namespace PadicLittlewoodR1H2R1H1
+/-! If `ε ≤ n ‖nα‖` eventually, then with `m + 1 ≥ 1/ε` the hypothesis applies. For `n ≥ 1`,
+`|n|_p = p^(-v_p(n))`, so `k n ‖nα‖ < p^(v_p(n))` means `n |n|_p ‖nα‖ < 1/k`. Thus the nonnegative
+sequence `n |n|_p ‖nα‖` is frequently below every `1/k`, and its `liminf`, the supremum of its
+eventual lower bounds, is `0`. -/
 
-open Filter
-
-private theorem solve_H1 :
-    OMA.R_LittlewoodConjecture_padic_littlewood_conjecture_R1_H2_R1.H1 := by
-  intro hcore α p hp hbad
-  haveI : Fact p.Prime := ⟨hp⟩
-  rcases hbad with ⟨ε, hε_pos, hev⟩
-  rw [eventually_atTop] at hev
-  obtain ⟨N₀, hN₀⟩ := hev
-  obtain ⟨m₀, hm₀⟩ := exists_nat_one_div_lt hε_pos
-  let m : ℕ := m₀ + 1
-  have hm_pos : 1 ≤ m := Nat.succ_pos m₀
-  have hm_rpos : (0 : ℝ) < (m : ℝ) := by positivity
-  have hbad_nat : ∃ m' N' : ℕ, 1 ≤ m' ∧ ∀ n : ℕ, N' ≤ n →
-      1 ≤ (m' : ℝ) * ((n : ℝ) * distToNearestInt (n * α)) := by
-    refine ⟨m, N₀, hm_pos, fun n hn => ?_⟩
+open Filter in
+theorem OMA.solution : OMA.R_LittlewoodConjecture_padic_littlewood_conjecture_R1_H2_R1.H1 := by
+  intro h α p hp hε
+  obtain ⟨ε, hε0, hev⟩ := hε
+  obtain ⟨m, hm⟩ := exists_nat_ge (1 / ε)
+  obtain ⟨N₀, hN₀⟩ := eventually_atTop.mp hev
+  have hmε : 1 ≤ (m : ℝ) * ε := by
+    rw [div_le_iff₀ hε0] at hm
+    linarith
+  have key := h α p hp ⟨m + 1, N₀, by omega, fun n hn => by
     have h1 := hN₀ n hn
-    have h2 : (1 : ℝ) / (m : ℝ) < ε := by simpa [m] using hm₀
-    have h3 : (1 : ℝ) / (m : ℝ) ≤ (n : ℝ) * distToNearestInt (n * α) := le_trans h2.le h1
-    have h4 := mul_le_mul_of_nonneg_left h3 hm_rpos.le
-    rw [mul_one_div_cancel hm_rpos.ne'] at h4
-    exact h4
-  have hcore' := hcore α p hp hbad_nat
-  let f : ℕ → ℝ := fun n => (n : ℝ) * (padicNorm p n : ℝ) * distToNearestInt (n * α)
-  have hf_nn : ∀ n : ℕ, 0 ≤ f n := by
+    push_cast
+    nlinarith⟩
+  have hp0 : (0 : ℝ) < p := by exact_mod_cast hp.pos
+  have hnonneg : ∀ n : ℕ, 0 ≤ (n : ℝ) * (padicNorm p (n : ℚ) : ℝ) *
+      distToNearestInt ((n : ℝ) * α) := by
     intro n
-    dsimp only [f]
-    have h1 : (0 : ℝ) ≤ (padicNorm p n : ℝ) := by exact_mod_cast padicNorm.nonneg (p := p) (n : ℚ)
-    have h2 : (0 : ℝ) ≤ distToNearestInt (n * α) := by
-      unfold distToNearestInt
-      exact abs_nonneg _
+    have h1 : (0 : ℝ) ≤ (padicNorm p (n : ℚ) : ℝ) := by exact_mod_cast padicNorm.nonneg _
+    have h2 : 0 ≤ distToNearestInt ((n : ℝ) * α) := abs_nonneg _
     positivity
-  have hbdd_below : IsBoundedUnder (· ≥ ·) atTop f :=
-    ⟨0, Filter.eventually_map.mpr (Filter.Eventually.of_forall hf_nn)⟩
-  have hfreq_le : ∀ k : ℕ, 1 ≤ k → ∃ᶠ n in atTop, f n ≤ 1 / (k : ℝ) := by
-    intro k hk
-    rw [Filter.frequently_atTop]
-    intro N
-    obtain ⟨n, hn, hlt⟩ := hcore' k (max N 1) hk
-    have hnN : N ≤ n := le_trans (le_max_left _ _) hn
-    have hn1 : 1 ≤ n := le_trans (le_max_right _ _) hn
-    refine ⟨n, hnN, ?_⟩
-    have hn_ne : (n : ℚ) ≠ 0 := Nat.cast_ne_zero.mpr (by omega)
-    have hpn : (padicNorm p (n : ℚ) : ℝ) = ((p : ℝ) ^ (padicValNat p n))⁻¹ := by
-      rw [padicNorm.eq_zpow_of_nonzero hn_ne]
+  have hsmall : ∀ k : ℕ, 1 ≤ k → ∀ N : ℕ, ∃ n : ℕ, N ≤ n ∧
+      (n : ℝ) * (padicNorm p (n : ℚ) : ℝ) * distToNearestInt ((n : ℝ) * α) <
+        1 / k := by
+    intro k hk N
+    obtain ⟨n, hn, hlt⟩ := key k (max N 1) hk
+    refine ⟨n, le_trans (le_max_left _ _) hn, ?_⟩
+    have hn0 : n ≠ 0 := by have := le_trans (le_max_right N 1) hn; omega
+    have hnorm : (padicNorm p (n : ℚ) : ℝ) = ((p : ℝ) ^ padicValNat p n)⁻¹ := by
+      have : Fact p.Prime := ⟨hp⟩
+      rw [padicNorm.eq_zpow_of_nonzero (by exact_mod_cast hn0), padicValRat.of_nat]
       push_cast
       rw [zpow_neg, padicValRat.of_nat, zpow_natCast]
-    have hp_pos : (0 : ℝ) < (p : ℝ) ^ (padicValNat p n) := by
-      have : (0 : ℝ) < (p : ℝ) := by exact_mod_cast hp.pos
-      positivity
-    have hk_rpos : (0 : ℝ) < (k : ℝ) := by exact_mod_cast hk
-    dsimp only [f]
-    rw [hpn, show (n : ℝ) * ((p : ℝ) ^ padicValNat p n)⁻¹ * distToNearestInt (n * α) =
-        ((n : ℝ) * distToNearestInt (n * α)) / (p : ℝ) ^ padicValNat p n by ring]
-    rw [div_le_div_iff₀ hp_pos hk_rpos]
+    rw [hnorm]
+    have hpv : (0 : ℝ) < (p : ℝ) ^ padicValNat p n := pow_pos hp0 _
+    have hk0 : (0 : ℝ) < k := by exact_mod_cast hk
+    rw [lt_div_iff₀ hk0]
+    calc (n : ℝ) * ((p : ℝ) ^ padicValNat p n)⁻¹ *
+          distToNearestInt ((n : ℝ) * α) * k
+        = (k * ((n : ℝ) * distToNearestInt ((n : ℝ) * α))) /
+            (p : ℝ) ^ padicValNat p n := by field_simp
+      _ < 1 := by rw [div_lt_one hpv]; exact hlt
+  rw [Filter.liminf_eq]
+  apply csSup_eq_of_forall_le_of_forall_lt_exists_gt
+  · exact ⟨0, Eventually.of_forall hnonneg⟩
+  · intro a ha
+    by_contra hpos
+    push_neg at hpos
+    obtain ⟨k, hk⟩ := exists_nat_gt (1 / a)
+    have hk1 : 1 ≤ k + 1 := by omega
+    obtain ⟨N, hN⟩ := eventually_atTop.mp ha
+    obtain ⟨n, hn, hlt⟩ := hsmall (k + 1) hk1 N
+    have h1 := hN n hn
+    change a ≤ (n : ℝ) * (padicNorm p (n : ℚ) : ℝ) * distToNearestInt ((n : ℝ) * α) at h1
+    have h2 : (1 : ℝ) / ((k + 1 : ℕ) : ℝ) < a := by
+      rw [div_lt_iff₀ (by positivity)]
+      rw [div_lt_iff₀ hpos] at hk
+      push_cast
+      nlinarith
     linarith
-  have hcobdd : IsCoboundedUnder (· ≥ ·) atTop f := by
-    refine ⟨1, fun a ha => ?_⟩
-    have hboth := (hfreq_le 1 (le_refl 1)).and_eventually ha
-    obtain ⟨n, hn1, hna⟩ := hboth.exists
-    have hna' : a ≤ f n := hna
-    have hn1' : f n ≤ 1 := by simpa using hn1
-    linarith
-  have hlim_ge : 0 ≤ atTop.liminf f :=
-    Filter.le_liminf_of_le hcobdd (Filter.Eventually.of_forall hf_nn)
-  have hlim_le : ∀ k : ℕ, 1 ≤ k → atTop.liminf f ≤ 1 / (k : ℝ) :=
-    fun k hk => Filter.liminf_le_of_frequently_le (hfreq_le k hk) hbdd_below
-  have hlim_le0 : atTop.liminf f ≤ 0 := by
-    by_contra hgt
-    push Not at hgt
-    obtain ⟨m1, hm1⟩ := exists_nat_one_div_lt hgt
-    have h1 := hlim_le (m1 + 1) (Nat.succ_pos m1)
-    push_cast at h1
-    linarith
-  exact le_antisymm hlim_le0 hlim_ge
-
-end PadicLittlewoodR1H2R1H1
-
-theorem OMA.solution :
-    OMA.R_LittlewoodConjecture_padic_littlewood_conjecture_R1_H2_R1.H1 :=
-  PadicLittlewoodR1H2R1H1.solve_H1
+  · intro w hw
+    exact ⟨0, Eventually.of_forall hnonneg, hw⟩

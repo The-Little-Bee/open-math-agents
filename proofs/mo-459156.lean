@@ -12,7 +12,7 @@ private theorem test (A B : M) (ha : A ∈ H 2) (hb : B ∈ H 2) (hta : A.trace 
   obtain ⟨e,h,i,j,rfl,_⟩ := hb
   simp [Matrix.trace, Fin.sum_univ_two] at hta htb
   refine ⟨b*i+c*h, ?_⟩
-  simp [Matrix.trace, Matrix.mul_apply, Fin.sum_univ_two, map_add, map_mul, map_pow] at *
+  simp [Matrix.trace, Matrix.mul_apply, Fin.sum_univ_two] at *
   linear_combination (f e)*hta + (f d)*htb - (f e * f d)*twoK
  theorem OMA.solution : type_of% @OMA.S_mo_459156.main := by
   intro n hn g eq
@@ -22,18 +22,18 @@ private theorem test (A B : M) (ha : A ∈ H 2) (hb : B ∈ H 2) (hta : A.trace 
   have hb : B ∈ H n := ⟨1,0,1,1,by simp [B,X],by simp [B, Matrix.det_fin_two]⟩
   let C := fun m : M => (g:M)*m*(↑g⁻¹:M)
   have tr (m : M) : (C m).trace = m.trace := by
-    change ((g:M)*m*(↑g⁻¹:M)).trace = m.trace
+    show ((g:M)*m*(↑g⁻¹:M)).trace = m.trace
     rw [Matrix.trace_mul_comm]
     simp [← mul_assoc]
-  have hzero : (1:K)+1=0 := by simpa [one_add_one_eq_two] using twoK
-  have h1 : (C A).trace = 0 := by rw [tr]; simpa [A, Matrix.trace, Fin.sum_univ_two] using hzero
-  have h2 : (C B).trace = 0 := by rw [tr]; simpa [B, Matrix.trace, Fin.sum_univ_two] using hzero
+  have hzero := one_add_one_eq_two.trans twoK
+  have h1 : (C A).trace = 0 := by rw [tr]; simp [A, Matrix.trace, Fin.sum_univ_two, hzero]
+  have h2 : (C B).trace = 0 := by rw [tr]; simp [B, Matrix.trace, Fin.sum_univ_two, hzero]
   obtain ⟨z,hz⟩ := test (C A) (C B) (eq ▸ ⟨A,ha,rfl⟩) (eq ▸ ⟨B,hb,rfl⟩) h1 h2
   have hc : C A * C B = C (A*B) := by simp [C,mul_assoc]
-  have hz' : (C (A*B)).trace = f (X^2*z) := by rw [← hc]; exact hz
-  rw [tr] at hz'
+  rw [hc, tr] at hz
   have he : X^n = X^2*z := IsFractionRing.injective R K (by
-    simp [A,B,Matrix.trace,Matrix.mul_apply,Fin.sum_univ_two,map_mul,map_pow] at hz' ⊢
-    linear_combination hz' - twoK)
+    simp [A,B,Matrix.trace,Matrix.mul_apply,Fin.sum_univ_two] at hz ⊢
+    linear_combination hz - twoK)
   have hh := congrArg (PowerSeries.coeff n) he
   interval_cases n <;> simp [X,PowerSeries.coeff_X_pow_mul'] at hh
+

@@ -1,76 +1,66 @@
 import OMAStatements.S_mo_322164
-import Mathlib
+
+open OMA.S_mo_322164
 
 theorem OMA.solution : type_of% @OMA.S_mo_322164.main := by
+  classical
   intro K _ x
-  obtain ⟨R, P, hP⟩ := x
   constructor
-  · intro hmax
-    haveI := hP
-    let L : LocalSubring K := LocalSubring.ofPrime R P
-    have hmem : ∀ r : R, (Subring.inclusion (LocalSubring.le_ofPrime R P) r) ∈
-        IsLocalRing.maximalIdeal L.toSubring ↔ r ∈ P := fun r =>
-      IsLocalization.AtPrime.to_map_mem_maximal_iff L.toSubring P r
-    have hcomap : (IsLocalRing.maximalIdeal L.toSubring).comap
-        (Subring.inclusion (LocalSubring.le_ofPrime R P)) = P := by
-      ext r; exact hmem r
-    have hLR : L.toSubring ≤ R := by
-      obtain ⟨h, _⟩ := hmax ⟨L.toSubring, IsLocalRing.maximalIdeal L.toSubring, inferInstance⟩
-        ⟨LocalSubring.le_ofPrime R P, hcomap⟩
-      exact h
-    have hRL : R ≤ L.toSubring := LocalSubring.le_ofPrime R P
-    have hLReq : L.toSubring = R := le_antisymm hLR hRL
-    have hmaxL : IsMax L := by
-      intro S hS
-      obtain ⟨hh, hloc⟩ := hS
-      have hle : (⟨R, P, hP⟩ : OMA.S_mo_322164.Pair K).le
-          ⟨S.toSubring, IsLocalRing.maximalIdeal S.toSubring, inferInstance⟩ := by
-        refine ⟨hRL.trans hh, ?_⟩
-        ext r
-        rw [Ideal.mem_comap]
-        rw [← hmem r]
-        simp only [IsLocalRing.mem_maximalIdeal, mem_nonunits_iff]
-        rw [IsLocalRing.mem_maximalIdeal, mem_nonunits_iff, not_iff_not]
-        exact (isUnit_map_iff (Subring.inclusion hh)
-          (Subring.inclusion (LocalSubring.le_ofPrime R P) r))
-      obtain ⟨h2, _⟩ := hmax _ hle
-      have : S = L := LocalSubring.toSubring_injective (le_antisymm (h2.trans hLReq.symm.le) hh)
-      rw [this]
-    obtain ⟨B, hB⟩ := LocalSubring.exists_valuationRing_of_isMax hmaxL
-    have key : ∀ (B : ValuationSubring K) (L : LocalSubring K), B.toLocalSubring = L →
-        ∀ (z : K) (hz : z ∈ L.toSubring),
-          (⟨z, hz⟩ : L.toSubring) ∈ IsLocalRing.maximalIdeal L.toSubring ↔ z ∈ B.nonunits := by
-      intro B L h
-      subst h
-      intro z hz
-      exact (B.coe_mem_nonunits_iff (a := ⟨z, hz⟩)).symm
-    refine ⟨B, (congrArg LocalSubring.toSubring hB).trans hLReq, fun r => ?_⟩
-    rw [← hmem r]
-    exact key B L hB r.1 (hRL r.2)
-  · rintro ⟨A, hA, hnon⟩ y ⟨h, hy⟩
-    obtain ⟨S, Q, hQ⟩ := y
-    simp only at hA hnon h hy
-    have hSR : S ≤ R := by
-      intro z hz
-      by_contra hzR
-      have hzA : z ∉ A := fun hh => hzR (hA ▸ hh)
-      have hz0 : z ≠ 0 := fun e => hzR (e ▸ R.zero_mem)
-      have hinv : z⁻¹ ∈ A.nonunits := A.inv_mem_nonunits_iff.mpr (Or.inr hzA)
-      have hinvA : z⁻¹ ∈ A := A.nonunits_subset hinv
-      have hinvR : z⁻¹ ∈ R := hA ▸ hinvA
-      have hmem : (⟨z⁻¹, hinvR⟩ : R) ∈ P := (hnon ⟨z⁻¹, hinvR⟩).mpr hinv
-      have h1 : (⟨z⁻¹, h hinvR⟩ : S) ∈ Q := by
-        rw [← hy] at hmem
-        exact hmem
-      have : (1 : S) ∈ Q := by
-        have := Q.mul_mem_left (⟨z, hz⟩ : S) h1
-        convert this using 1
+  · intro maximal
+    have : x.p.IsPrime := x.isPrime
+    let L := LocalSubring.ofPrime x.R x.p
+    have hRL : x.R ≤ L.toSubring := LocalSubring.le_ofPrime x.R x.p
+    obtain ⟨A, hA⟩ := L.exists_le_valuationSubring
+    obtain ⟨hLA, hlocal⟩ := LocalSubring.le_def.mp hA
+    have : IsLocalHom (Subring.inclusion hLA) := hlocal
+    let y : Pair K :=
+      ⟨A.toSubring, IsLocalRing.maximalIdeal A, inferInstance⟩
+    have hxy : x.R ≤ y.R := hRL.trans hLA
+    have hcontract : y.p.comap (Subring.inclusion hxy) = x.p := by
+      ext r
+      change Subring.inclusion hxy r ∈ IsLocalRing.maximalIdeal A ↔ r ∈ x.p
+      have hloc := IsLocalization.AtPrime.to_map_mem_maximal_iff
+        (↥L.toSubring) x.p r
+      change Subring.inclusion hRL r ∈ IsLocalRing.maximalIdeal (↥L.toSubring) ↔
+        r ∈ x.p at hloc
+      rw [← hloc]
+      change (¬ IsUnit (Subring.inclusion hLA (Subring.inclusion hRL r))) ↔
+        ¬ IsUnit (Subring.inclusion hRL r)
+      exact not_congr (isUnit_map_iff (Subring.inclusion hLA) _)
+    obtain ⟨hyx, _⟩ := maximal y ⟨hxy, hcontract⟩
+    refine ⟨A, le_antisymm hyx hxy, ?_⟩
+    intro r
+    rw [← hcontract]
+    exact (ValuationSubring.coe_mem_nonunits_iff
+      (a := Subring.inclusion hxy r)).symm
+  · rintro ⟨A, hring, hp⟩ y ⟨hxy, hcontract⟩
+    have hyx : y.R ≤ x.R := by
+      intro a ha
+      by_contra hn
+      have hnA : a ∉ A := by
+        change a ∉ A.toSubring
+        rwa [hring]
+      have hiA : a⁻¹ ∈ A := (A.mem_or_inv_mem a).resolve_left hnA
+      have hiR : a⁻¹ ∈ x.R := hring ▸ hiA
+      let r : x.R := ⟨a⁻¹, hiR⟩
+      have hr : r ∈ x.p := (hp r).2 <|
+        (A.mem_nonunits_iff_or).2 (Or.inr (by
+          change (a⁻¹)⁻¹ ∉ A
+          simpa only [inv_inv] using hnA))
+      have hrq : Subring.inclusion hxy r ∈ y.p := by
+        change r ∈ y.p.comap (Subring.inclusion hxy)
+        rwa [hcontract]
+      have hne : a ≠ 0 := fun h => hn (h ▸ x.R.zero_mem)
+      have hone : (⟨a, ha⟩ : y.R) * Subring.inclusion hxy r = 1 := by
         apply Subtype.ext
-        simp [hz0]
-      exact hQ.ne_top ((Ideal.eq_top_iff_one _).mpr this)
-    refine ⟨hSR, ?_⟩
-    ext z
-    rw [Ideal.mem_comap]
-    have := congrArg (fun I => (⟨z.1, hSR z.2⟩ : R) ∈ I) hy
-    simp only [Ideal.mem_comap] at this
-    exact Iff.of_eq this.symm
+        exact mul_inv_cancel₀ hne
+      have hOneMem : (1 : y.R) ∈ y.p :=
+        hone ▸ y.p.mul_mem_left (⟨a, ha⟩ : y.R) hrq
+      apply y.isPrime.ne_top
+      apply top_unique
+      intro z _
+      simpa only [mul_one] using y.p.mul_mem_left z hOneMem
+    refine ⟨hyx, ?_⟩
+    ext r
+    have h := SetLike.ext_iff.mp hcontract (Subring.inclusion hyx r)
+    exact h.symm

@@ -1,39 +1,32 @@
 import OMAStatements.S_mo_272830
 import Mathlib
 
+namespace OMA.W263
+
 open scoped ContDiff Manifold
 
-namespace OMA.P_mo_272830
-
-variable {E H X : Type*} [NormedAddCommGroup E] [NormedSpace ℝ E]
-  [TopologicalSpace H] [TopologicalSpace X] [ChartedSpace H X]
-  {I : ModelWithCorners ℝ E H} {f : X → ℝ}
-
-private theorem smooth_exp (hf : ContMDiff I (𝓘(ℝ, ℝ)) ∞ f) :
-    ContMDiff I (𝓘(ℝ, ℝ)) ∞ (Real.exp ∘ f) :=
-  Real.contDiff_exp.contMDiff.comp hf
-
-private theorem smooth_log (hf : ContMDiff I (𝓘(ℝ, ℝ)) ∞ f) (hpos : ∀ x, 0 < f x) :
-    ContMDiff I (𝓘(ℝ, ℝ)) ∞ (Real.log ∘ f) := by
+theorem logcomp {N : Type*} [TopologicalSpace N] {E : Type*} [NormedAddCommGroup E]
+    [NormedSpace ℝ E] {H : Type*} [TopologicalSpace H] {I : ModelWithCorners ℝ E H}
+    [ChartedSpace H N] (f : N → ℝ) (hf : ContMDiff I (𝓘(ℝ, ℝ)) ∞ f) (hp : ∀ x, 0 < f x) :
+    ContMDiff I (𝓘(ℝ, ℝ)) ∞ (fun x => Real.log (f x)) := by
   intro x
-  have hlog : ContDiffAt ℝ ∞ Real.log (f x) := Real.contDiffAt_log.mpr (hpos x).ne'
-  exact hlog.contMDiffAt.comp x (hf x)
+  have h1 : ContDiffAt ℝ ∞ Real.log (f x) := Real.contDiffAt_log.mpr (hp x).ne'
+  exact h1.contMDiffAt.comp x (hf x)
 
-end OMA.P_mo_272830
+end OMA.W263
 
-open OMA.S_mo_272830 OMA.P_mo_272830
-
+open scoped ContDiff Manifold in
 theorem OMA.solution : type_of% @OMA.S_mo_272830.main := by
   intro n M _ _ _ _ _ _
-  let e : SmoothFun n M ≃ PositiveFun n M :=
-    { toFun := fun f => ⟨Real.exp ∘ f.val, smooth_exp f.property, fun x => Real.exp_pos (f.val x)⟩
-      invFun := fun f => ⟨Real.log ∘ f.val, smooth_log f.property.1 f.property.2⟩
-      left_inv := fun f => Subtype.ext (funext fun x => Real.log_exp (f.val x))
-      right_inv := fun f => Subtype.ext (funext fun x => Real.exp_log (f.property.2 x)) }
-  refine ⟨e, fun _ _ => rfl, ?_, ?_⟩
+  refine ⟨{ toFun := fun f => ⟨fun x => Real.exp (f.val x),
+              Real.contDiff_exp.comp_contMDiff f.2, fun x => Real.exp_pos _⟩
+            invFun := fun g => ⟨fun x => Real.log (g.val x), OMA.W263.logcomp _ g.2.1 g.2.2⟩
+            left_inv := ?_
+            right_inv := ?_ }, ?_, ?_, ?_⟩
+  · intro f; apply Subtype.ext; funext x; simp
+  · intro g; apply Subtype.ext; funext x; simp [Real.exp_log (g.2.2 x)]
+  · intro f x; rfl
   · intro c hc
-    unfold SmoothFamily at hc ⊢
-    exact smooth_exp hc
+    exact Real.contDiff_exp.comp_contMDiff hc
   · intro c hc
-    unfold SmoothFamily at hc ⊢
-    exact smooth_log hc (fun p => (c p.1).property.2 p.2)
+    exact OMA.W263.logcomp _ hc (fun p => (c p.1).2.2 p.2)
