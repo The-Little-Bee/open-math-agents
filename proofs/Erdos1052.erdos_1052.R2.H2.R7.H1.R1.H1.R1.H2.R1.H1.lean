@@ -2,6 +2,7 @@ import OMAReductions.R_Erdos1052_erdos_1052_R2_H2_R7_H1_R1_H1_R1_H2_R1
 import Mathlib.Data.ZMod.Basic
 import Mathlib.Data.Nat.PrimeFin
 
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/8df6f28cd623aca72b421b19bb423a7ec48b3e2e/proofs/Erdos1052.erdos_1052.R2.H2.R7.H1.R1.H1.R1.H2.R2.H1.lean (via LTS Wiki)
 -- Credit: @The-Little-Bee. Step H1 of #106567.
 -- An even exponent contradicts the residue modulo three. For an odd
 -- exponent, commute the two powers of 2 in ZMod p.
