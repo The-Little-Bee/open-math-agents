@@ -1,6 +1,7 @@
 import OMAReductions.R_Green21_green_21_variants_fox_kleitman_modular_R2_H1_R1
 import Mathlib.Tactic.LinearCombination
 
+-- Credit: @MatEE404
 /-!
 Binary obstructions in the Fox--Kleitman modular variant of Green 21.
 
